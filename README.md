@@ -9,6 +9,7 @@ A production-ready, secure, and scalable REST API for the **Kindora** Social Dev
 - **Atomic Event Joining**: Join events with duplicate-join prevention, future-date enforcement, and MongoDB transactions (with atomic fallback) to keep `participantsCount` consistent.
 - **User Profiles**: View and update the authenticated user's profile (`name`, `photoURL`) with strict self-only authorization.
 - **Better Auth + JWT Integration**: Secure token exchange endpoint (`POST /api/auth/token`) that verifies Better Auth sessions (or HMAC-signed BFF requests) before issuing backend HS256 JWTs with `issuer`, `audience`, and `exp` verification.
+- **Better Auth JWT Plugin**: Better Auth is hosted under `/api/better-auth`, with the JWT plugin and a seven-day JWT session cookie cache.
 - **Security Hardening**: Helmet headers, strict CORS allowlist, request body size limits, rate limiting, Zod validation, safe ObjectId & regex handling, and centralized error handling without stack trace leaks in production.
 
 ## Technology Stack
@@ -26,6 +27,7 @@ A production-ready, secure, and scalable REST API for the **Kindora** Social Dev
 ```text
 src/
   config/
+    auth.ts
     db.ts
     env.ts
   middleware/
@@ -92,22 +94,36 @@ npm start
 | `NODE_ENV` | Yes | `development`, `production`, or `test` |
 | `MONGODB_URI` | Yes | MongoDB Atlas or local connection string |
 | `DB_NAME` | Yes | Database name (e.g. `kindora_db`) |
-| `BETTER_AUTH_URL` | Yes | Base URL of the Better Auth frontend/server |
+| `BETTER_AUTH_URL` | Yes | Backend origin serving Better Auth (for example, `http://localhost:5000`) |
 | `BETTER_AUTH_SECRET` | Yes | Shared secret (min 16 chars) for BFF token exchange |
 | `JWT_SECRET` | Yes | Secret key (min 16 chars) used to sign/verify backend JWTs |
 | `JWT_ISSUER` | Yes | Expected `iss` claim (e.g. `kindora-api`) |
 | `JWT_AUDIENCE` | Yes | Expected `aud` claim (e.g. `kindora-client`) |
 | `JWT_EXPIRES_IN` | No | Token lifetime (default `7d`) |
-| `CLIENT_URL` | Yes | Comma-separated CORS allowlist origins |
+| `CLIENT_URL` | Yes | Comma-separated frontend origins allowed by CORS and Better Auth |
 
 ## Authentication Flow (Better Auth -> Backend JWT)
 
-1. The user authenticates on the frontend via **Better Auth**.
+Set `BETTER_AUTH_URL` in `.env` to this backend's public origin (not the frontend origin); set the frontend origin in `CLIENT_URL`.
+
+1. The frontend authenticates with Better Auth at `${BETTER_AUTH_URL}/api/better-auth`. Its client should enable the JWT client plugin:
+   ```js
+   import { createAuthClient } from "better-auth/client";
+   import { jwtClient } from "better-auth/client/plugins";
+
+   export const authClient = createAuthClient({
+     baseURL: `${process.env.NEXT_PUBLIC_API_URL}/api/better-auth`,
+     plugins: [jwtClient()],
+   });
+   ```
+   Better Auth caches the session cookie as a JWT for seven days. The JWT plugin also exposes its token and JWKS endpoints under `/api/better-auth`.
 2. The frontend (or Next.js BFF) calls `POST /api/auth/token`:
-   - **Browser/Session flow**: forwards the Better Auth session cookie or `Authorization: Bearer <session_token>` so the backend verifies it against `BETTER_AUTH_URL/api/auth/get-session`.
+   - **Browser/Session flow**: forwards the Better Auth session cookie or `Authorization: Bearer <session_token>` so the backend verifies it against `${BETTER_AUTH_URL}/api/better-auth/get-session`.
    - **BFF HMAC flow**: sends `{ authUserId, email, name, photoURL, timestamp }` with `x-auth-signature: HMAC_SHA256(BETTER_AUTH_SECRET, "${authUserId}:${email}:${timestamp}")`.
-3. The backend upserts the user in MongoDB (`users` collection) and returns a signed HS256 JWT.
-4. All protected endpoints require `Authorization: Bearer <jwt>`. The backend verifies signature, expiration, `iss`, and `aud`, and derives `req.user` exclusively from the verified token claims.
+3. The backend upserts the user in MongoDB (`users` collection) and returns its own signed HS256 API JWT.
+4. All protected API endpoints require `Authorization: Bearer <jwt>` from this exchange. The backend verifies signature, expiration, `iss`, and `aud`, and derives `req.user` exclusively from the verified token claims.
+
+The JWT plugin's token endpoint is separate from the backend API JWT exchange; protected REST endpoints continue to require the token returned by `POST /api/auth/token`.
 
 ## API Endpoints
 
@@ -115,6 +131,7 @@ npm start
 - `GET /api/health` — Server and MongoDB connectivity status.
 
 ### Auth
+- `/api/better-auth/*` — Better Auth endpoints, including the JWT plugin.
 - `POST /api/auth/token` — Exchange a verified Better Auth session for a backend JWT.
 
 ### Events

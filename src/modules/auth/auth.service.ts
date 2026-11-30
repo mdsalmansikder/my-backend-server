@@ -44,11 +44,14 @@ async function verifyBetterAuthSession(
 
   let response: Response;
   try {
-    response = await fetch(`${env.BETTER_AUTH_URL}/api/auth/get-session`, {
-      method: "GET",
-      headers,
-      signal: AbortSignal.timeout(5000),
-    });
+    response = await fetch(
+      `${env.BETTER_AUTH_URL}/api/better-auth/get-session`,
+      {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(5000),
+      }
+    );
   } catch {
     throw new ApiError(
       502,

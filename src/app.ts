@@ -1,7 +1,9 @@
 import cors from "cors";
 import express, { type Request, type Response } from "express";
+import { toNodeHandler } from "better-auth/node";
 import helmet from "helmet";
 import morgan from "morgan";
+import { createAuth } from "./config/auth.js";
 import { pingDB } from "./config/db.js";
 import { env } from "./config/env.js";
 import {
@@ -17,6 +19,7 @@ import { sendResponse } from "./utils/ApiResponse.js";
 
 export function createApp() {
   const app = express();
+  const auth = createAuth();
 
   app.set("trust proxy", 1);
 
@@ -39,13 +42,16 @@ export function createApp() {
     })
   );
 
-  // Request logging & body size limits
+  // Request logging
   app.use(morgan(env.NODE_ENV === "production" ? "combined" : "dev"));
+
+  // Rate limit API routes and let Better Auth handle its own request bodies.
+  app.use("/api", apiRateLimiter);
+  app.all("/api/better-auth", toNodeHandler(auth));
+  app.all("/api/better-auth/*splat", toNodeHandler(auth));
+
   app.use(express.json({ limit: "100kb" }));
   app.use(express.urlencoded({ extended: true, limit: "100kb" }));
-
-  // Rate limiting on API routes
-  app.use("/api", apiRateLimiter);
 
   // Root & health check
   app.get("/", (_req: Request, res: Response) => {
