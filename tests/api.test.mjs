@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { after, before, describe, it } from "node:test";
+import { closeDB, connectDB } from "../dist/config/db.js";
+import { env } from "../dist/config/env.js";
+import { createApp } from "../dist/app.js";
+
+let server;
+let baseUrl;
+let organizerToken;
+let participantToken;
+let createdEventId;
+
+function signExchangePayload(authUserId, email, name) {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const payload = `${authUserId}:${email.toLowerCase()}:${timestamp}`;
+  const signature = crypto
+    .createHmac("sha256", env.BETTER_AUTH_SECRET)
+    .update(payload)
+    .digest("hex");
+
+  return {
+    signature,
+    body: {
+      authUserId,
+      email,
+      name,
+      photoURL: "https://example.com/avatar.png",
+      timestamp,
+    },
+  };
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    },
+  });
+  const json = await res.json();
+  return { status: res.status, json };
+}
+
+before(async () => {
+  await connectDB();
+  const app = createApp();
+  await new Promise((resolve) => {
+    server = app.listen(0, () => {
+      const addr = server.address();
+      baseUrl = `http://127.0.0.1:${addr.port}`;
+      resolve();
+    });
+  });
+});
+
+after(async () => {
+  if (server) {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  await closeDB();
+});
+
+describe("Kindora Backend API Integration Tests", () => {
+  it("GET /api/health returns 200 and connected database", async () => {
+    const { status, json } = await api("/api/health");
+    assert.equal(status, 200);
+    assert.equal(json.success, true);
+    assert.equal(json.data.database, "connected");
+  });
+
+  it("POST /api/auth/token rejects invalid signature and issues JWT for valid HMAC", async () => {
+    const invalid = await api("/api/auth/token", {
+      method: "POST",
+      headers: { "x-auth-signature": "invalid-sig" },
+      body: JSON.stringify({
+        authUserId: "test-user-1",
+        email: "invalid@example.com",
+        timestamp: Math.floor(Date.now() / 1000),
+      }),
+    });
+    assert.equal(invalid.status, 401);
+
+    const suffix = Date.now();
+    const orgExchange = signExchangePayload(
+      `org-${suffix}`,
+      `organizer-${suffix}@kindora.org`,
+      "Organizer User"
+    );
+    const orgRes = await api("/api/auth/token", {
+      method: "POST",
+      headers: { "x-auth-signature": orgExchange.signature },
+      body: JSON.stringify(orgExchange.body),
+    });
+    assert.equal(orgRes.status, 200);
+    assert.equal(orgRes.json.success, true);
+    assert.ok(orgRes.json.data.token);
+    organizerToken = orgRes.json.data.token;
+
+    const partExchange = signExchangePayload(
+      `part-${suffix}`,
+      `participant-${suffix}@kindora.org`,
+      "Participant User"
+    );
+    const partRes = await api("/api/auth/token", {
+      method: "POST",
+      headers: { "x-auth-signature": partExchange.signature },
+      body: JSON.stringify(partExchange.body),
+    });
+    assert.equal(partRes.status, 200);
+    participantToken = partRes.json.data.token;
+  });
+
+  it("Protected routes reject missing or invalid JWTs", async () => {
+    const noToken = await api("/api/users/me");
+    assert.equal(noToken.status, 401);
+
+    const badToken = await api("/api/events/my-events", {
+      headers: { Authorization: "Bearer invalid.jwt.token" },
+    });
+    assert.equal(badToken.status, 401);
+  });
+
+  it("POST /api/events validates input and creates an upcoming event", async () => {
+    const pastDate = new Date(Date.now() - 86400000).toISOString();
+    const invalidRes = await api("/api/events", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${organizerToken}` },
+      body: JSON.stringify({
+        title: "Ab",
+        description: "Too short",
+        eventType: "InvalidType",
+        thumbnailImage: "not-a-url",
+        location: "Dhaka",
+        eventDate: pastDate,
+      }),
+    });
+    assert.equal(invalidRes.status, 400);
+    assert.equal(invalidRes.json.success, false);
+    assert.ok(Array.isArray(invalidRes.json.errors));
+
+    const futureDate = new Date(Date.now() + 7 * 86400000).toISOString();
+    const createRes = await api("/api/events", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${organizerToken}` },
+      body: JSON.stringify({
+        title: `Tree Plantation Drive ${Date.now()}`,
+        description:
+          "Community tree plantation initiative to restore urban green cover.",
+        eventType: "Plantation",
+        thumbnailImage: "https://example.com/tree-drive.jpg",
+        location: "Ramna Park, Dhaka",
+        eventDate: futureDate,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    assert.equal(createRes.json.success, true);
+    assert.equal(createRes.json.data.participantsCount, 0);
+    createdEventId = createRes.json.data._id;
+  });
+
+  it("Public event listing, recent 6, and event details work properly", async () => {
+    const listRes = await api(
+      "/api/events?page=1&limit=5&eventType=Plantation&search=Plantation"
+    );
+    assert.equal(listRes.status, 200);
+    assert.ok(Array.isArray(listRes.json.data));
+    assert.ok(listRes.json.meta.limit === 5);
+
+    const recentRes = await api("/api/events/recent");
+    assert.equal(recentRes.status, 200);
+    assert.ok(recentRes.json.data.length <= 6);
+
+    const detailRes = await api(`/api/events/${createdEventId}`);
+    assert.equal(detailRes.status, 200);
+    assert.equal(detailRes.json.data._id, createdEventId);
+    assert.ok(detailRes.json.data.organizer);
+
+    const badIdRes = await api("/api/events/not-an-object-id");
+    assert.equal(badIdRes.status, 400);
+
+    const notFoundRes = await api("/api/events/507f1f77bcf86cd799439011");
+    assert.equal(notFoundRes.status, 404);
+  });
+
+  it("Ownership verification blocks unauthorized updates and allows owner updates", async () => {
+    const myEventsRes = await api("/api/events/my-events", {
+      headers: { Authorization: `Bearer ${organizerToken}` },
+    });
+    assert.equal(myEventsRes.status, 200);
+    assert.ok(myEventsRes.json.data.some((e) => e._id === createdEventId));
+
+    const forbiddenUpdate = await api(`/api/events/${createdEventId}`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${participantToken}` },
+      body: JSON.stringify({ location: "Hijacked Location" }),
+    });
+    assert.equal(forbiddenUpdate.status, 403);
+
+    const ownerUpdate = await api(`/api/events/${createdEventId}`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${organizerToken}` },
+      body: JSON.stringify({ location: "Hatirjheel, Dhaka" }),
+    });
+    assert.equal(ownerUpdate.status, 200);
+    assert.equal(ownerUpdate.json.data.location, "Hatirjheel, Dhaka");
+  });
+
+  it("Event joining prevents duplicates and tracks joined events", async () => {
+    const joinRes = await api(`/api/events/${createdEventId}/join`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${participantToken}` },
+    });
+    assert.equal(joinRes.status, 201);
+
+    const dupJoinRes = await api(`/api/events/${createdEventId}/join`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${participantToken}` },
+    });
+    assert.equal(dupJoinRes.status, 409);
+
+    const participantsRes = await api(
+      `/api/events/${createdEventId}/participants`
+    );
+    assert.equal(participantsRes.status, 200);
+    assert.equal(participantsRes.json.data.length, 1);
+
+    const myJoinedRes = await api("/api/participants/my-events", {
+      headers: { Authorization: `Bearer ${participantToken}` },
+    });
+    assert.equal(myJoinedRes.status, 200);
+    assert.ok(
+      myJoinedRes.json.data.some((item) => item.event._id === createdEventId)
+    );
+  });
+
+  it("User profile GET and PATCH update only own profile", async () => {
+    const meRes = await api("/api/users/me", {
+      headers: { Authorization: `Bearer ${participantToken}` },
+    });
+    assert.equal(meRes.status, 200);
+
+    const patchRes = await api("/api/users/me", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${participantToken}` },
+      body: JSON.stringify({
+        name: "Updated Participant",
+        photoURL: "https://example.com/new-avatar.png",
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+    assert.equal(patchRes.json.data.name, "Updated Participant");
+  });
+
+  it("Event deletion verifies ownership and cleans up participants", async () => {
+    const forbiddenDel = await api(`/api/events/${createdEventId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${participantToken}` },
+    });
+    assert.equal(forbiddenDel.status, 403);
+
+    const ownerDel = await api(`/api/events/${createdEventId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${organizerToken}` },
+    });
+    assert.equal(ownerDel.status, 200);
+
+    const afterDelJoined = await api("/api/participants/my-events", {
+      headers: { Authorization: `Bearer ${participantToken}` },
+    });
+    assert.equal(afterDelJoined.status, 200);
+    assert.equal(
+      afterDelJoined.json.data.some((item) => item.event._id === createdEventId),
+      false
+    );
+  });
+});
