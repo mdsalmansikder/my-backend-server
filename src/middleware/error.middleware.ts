@@ -1,6 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
 import { errors as JoseErrors } from "jose";
-import { BSONError } from "mongodb";
 import { ZodError } from "zod";
 import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -46,7 +45,7 @@ export function errorHandler(
       err instanceof JoseErrors.JWTExpired
         ? "Authentication token has expired"
         : "Invalid authentication token";
-  } else if (err instanceof BSONError) {
+  } else if (err instanceof Error && err.name === "BSONError") {
     statusCode = 400;
     message = "Invalid identifier format";
   } else if (isMongoDuplicateKeyError(err)) {
