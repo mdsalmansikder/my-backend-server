@@ -1,0 +1,167 @@
+# Kindora — Together We Make a Difference (Backend)
+
+A production-ready, secure, and scalable REST API for the **Kindora** Social Development Events Platform built with Node.js, Express 5, TypeScript, MongoDB, Better Auth integration, and Zod.
+
+## Features
+
+- **Event Management**: Create, browse, search, filter, paginate, update, and delete social development events.
+- **Upcoming & Recent Feeds**: Public endpoints automatically exclude past events and sort by `eventDate` ascending.
+- **Atomic Event Joining**: Join events with duplicate-join prevention, future-date enforcement, and MongoDB transactions (with atomic fallback) to keep `participantsCount` consistent.
+- **User Profiles**: View and update the authenticated user's profile (`name`, `photoURL`) with strict self-only authorization.
+- **Better Auth + JWT Integration**: Secure token exchange endpoint (`POST /api/auth/token`) that verifies Better Auth sessions (or HMAC-signed BFF requests) before issuing backend HS256 JWTs with `issuer`, `audience`, and `exp` verification.
+- **Security Hardening**: Helmet headers, strict CORS allowlist, request body size limits, rate limiting, Zod validation, safe ObjectId & regex handling, and centralized error handling without stack trace leaks in production.
+
+## Technology Stack
+
+- **Runtime**: Node.js (ESM)
+- **Framework**: Express.js v5
+- **Language**: TypeScript
+- **Database**: MongoDB (Native Driver)
+- **Authentication**: Better Auth + `jose` (HS256 JWT)
+- **Validation**: Zod
+- **Security & Logging**: `helmet`, `cors`, `express-rate-limit`, `morgan`, `dotenv`
+
+## Project Structure
+
+```text
+src/
+  config/
+    db.ts
+    env.ts
+  middleware/
+    auth.middleware.ts
+    error.middleware.ts
+    rateLimit.middleware.ts
+    validate.middleware.ts
+  modules/
+    auth/
+      auth.controller.ts
+      auth.routes.ts
+      auth.service.ts
+      auth.validation.ts
+    events/
+      event.controller.ts
+      event.routes.ts
+      event.service.ts
+      event.validation.ts
+    participants/
+      participant.controller.ts
+      participant.routes.ts
+      participant.service.ts
+    users/
+      user.controller.ts
+      user.routes.ts
+      user.service.ts
+      user.validation.ts
+  types/
+    index.ts
+  utils/
+    ApiError.ts
+    ApiResponse.ts
+    catchAsync.ts
+    objectId.ts
+  app.ts
+  server.ts
+```
+
+## Installation
+
+```bash
+npm install
+cp .env.example .env
+```
+
+Fill in `.env` with your MongoDB URI and secrets, then run:
+
+```bash
+# Development (hot reload)
+npm run dev
+
+# Type-check & build
+npm run build
+
+# Production start
+npm start
+```
+
+## Environment Variables
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `PORT` | Yes | HTTP port (default `5000`) |
+| `NODE_ENV` | Yes | `development`, `production`, or `test` |
+| `MONGODB_URI` | Yes | MongoDB Atlas or local connection string |
+| `DB_NAME` | Yes | Database name (e.g. `kindora_db`) |
+| `BETTER_AUTH_URL` | Yes | Base URL of the Better Auth frontend/server |
+| `BETTER_AUTH_SECRET` | Yes | Shared secret (min 16 chars) for BFF token exchange |
+| `JWT_SECRET` | Yes | Secret key (min 16 chars) used to sign/verify backend JWTs |
+| `JWT_ISSUER` | Yes | Expected `iss` claim (e.g. `kindora-api`) |
+| `JWT_AUDIENCE` | Yes | Expected `aud` claim (e.g. `kindora-client`) |
+| `JWT_EXPIRES_IN` | No | Token lifetime (default `7d`) |
+| `CLIENT_URL` | Yes | Comma-separated CORS allowlist origins |
+
+## Authentication Flow (Better Auth -> Backend JWT)
+
+1. The user authenticates on the frontend via **Better Auth**.
+2. The frontend (or Next.js BFF) calls `POST /api/auth/token`:
+   - **Browser/Session flow**: forwards the Better Auth session cookie or `Authorization: Bearer <session_token>` so the backend verifies it against `BETTER_AUTH_URL/api/auth/get-session`.
+   - **BFF HMAC flow**: sends `{ authUserId, email, name, photoURL, timestamp }` with `x-auth-signature: HMAC_SHA256(BETTER_AUTH_SECRET, "${authUserId}:${email}:${timestamp}")`.
+3. The backend upserts the user in MongoDB (`users` collection) and returns a signed HS256 JWT.
+4. All protected endpoints require `Authorization: Bearer <jwt>`. The backend verifies signature, expiration, `iss`, and `aud`, and derives `req.user` exclusively from the verified token claims.
+
+## API Endpoints
+
+### Health
+- `GET /api/health` — Server and MongoDB connectivity status.
+
+### Auth
+- `POST /api/auth/token` — Exchange a verified Better Auth session for a backend JWT.
+
+### Events
+- `GET /api/events` — List upcoming events (`?page=1&limit=10&search=&eventType=`).
+- `GET /api/events/recent` — Return up to 6 nearest upcoming events.
+- `GET /api/events/:id` — Get full event details with organizer info.
+- `POST /api/events` *(Auth)* — Create a new upcoming event.
+- `GET /api/events/my-events` *(Auth)* — List events created by the authenticated user.
+- `PUT /api/events/:id` *(Auth, Owner)* — Update an event.
+- `DELETE /api/events/:id` *(Auth, Owner)* — Delete an event and clean up its participant records.
+
+### Participants
+- `POST /api/events/:id/join` *(Auth)* — Join an upcoming event (prevents duplicates, updates `participantsCount` atomically).
+- `GET /api/events/:id/participants` — List participants of an event.
+- `GET /api/participants/my-events` *(Auth)* — List events joined by the authenticated user, sorted by `eventDate` ascending.
+
+### Users
+- `GET /api/users/me` *(Auth)* — Get authenticated user's profile.
+- `PATCH /api/users/me` *(Auth)* — Update authenticated user's `name` and/or `photoURL`.
+
+## Response Format
+
+Success:
+```json
+{
+  "success": true,
+  "message": "Event created successfully",
+  "data": {}
+}
+```
+
+Error:
+```json
+{
+  "success": false,
+  "message": "Validation failed",
+  "errors": [
+    { "field": "eventDate", "message": "eventDate must be in the future" }
+  ]
+}
+```
+
+## Deployment (Render + MongoDB Atlas)
+
+1. Create a MongoDB Atlas cluster and copy the connection string into `MONGODB_URI`.
+2. Create a new **Web Service** on Render connected to this repository.
+3. Set **Build Command** to `npm install && npm run build`.
+4. Set **Start Command** to `npm start`.
+5. Configure all environment variables from `.env.example` in the Render dashboard (`NODE_ENV=production`, `CLIENT_URL=https://your-frontend-domain.com`, strong `JWT_SECRET` and `BETTER_AUTH_SECRET`).
+6. Set Render's **Health Check Path** to `/api/health`.
