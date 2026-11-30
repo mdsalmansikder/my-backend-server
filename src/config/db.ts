@@ -8,6 +8,7 @@ import type {
 
 let client: MongoClient | null = null;
 let db: Db | null = null;
+let connectionPromise: Promise<Db> | null = null;
 
 /**
  * Connect to MongoDB Atlas/local instance and initialize collection indexes.
@@ -17,7 +18,18 @@ export async function connectDB(): Promise<Db> {
     return db;
   }
 
-  client = new MongoClient(env.MONGODB_URI, {
+  if (!connectionPromise) {
+    connectionPromise = initializeDB().catch((error: unknown) => {
+      connectionPromise = null;
+      throw error;
+    });
+  }
+
+  return connectionPromise;
+}
+
+async function initializeDB(): Promise<Db> {
+  const connectingClient = new MongoClient(env.MONGODB_URI, {
     serverApi: {
       version: ServerApiVersion.v1,
       strict: true,
@@ -29,12 +41,24 @@ export async function connectDB(): Promise<Db> {
     socketTimeoutMS: 45000,
   });
 
-  await client.connect();
-  db = client.db(env.DB_NAME);
-  await db.command({ ping: 1 });
-  await ensureIndexes(db);
+  try {
+    await connectingClient.connect();
+    const connectedDB = connectingClient.db(env.DB_NAME);
+    await connectedDB.command({ ping: 1 });
+    await ensureIndexes(connectedDB);
 
-  return db;
+    client = connectingClient;
+    db = connectedDB;
+    return connectedDB;
+  } catch (error) {
+    await connectingClient.close().catch((closeError: unknown) => {
+      console.error(
+        "[MongoDB] Failed to close an unsuccessful connection:",
+        closeError instanceof Error ? closeError.name : "UnknownError"
+      );
+    });
+    throw error;
+  }
 }
 
 /**
@@ -97,9 +121,12 @@ export async function pingDB(): Promise<boolean> {
 }
 
 export async function closeDB(): Promise<void> {
-  if (client) {
-    await client.close();
-    client = null;
-    db = null;
+  const connectedClient = client;
+  client = null;
+  db = null;
+  connectionPromise = null;
+
+  if (connectedClient) {
+    await connectedClient.close();
   }
 }

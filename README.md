@@ -86,6 +86,14 @@ npm run build
 npm start
 ```
 
+### Deploy to Vercel
+
+The root `index.js` exports the Kindora Express app for Vercel. Vercel uses the
+`npm run build` command in `vercel.json` to generate `dist/`; the TypeScript
+server at `src/server.ts` remains the local/standalone `npm start` entry point.
+Keep Vercel's Root Directory at the repository root and leave Output Directory
+unset so Vercel deploys the Express function rather than static files.
+
 ## Environment Variables
 
 | Variable | Required | Description |

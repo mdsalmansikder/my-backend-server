@@ -1,16 +1,21 @@
 import cors from "cors";
-import express, { type Request, type Response } from "express";
+import express, {
+  type NextFunction,
+  type Request,
+  type Response,
+} from "express";
 import { toNodeHandler } from "better-auth/node";
 import helmet from "helmet";
 import morgan from "morgan";
 import { createAuth } from "./config/auth.js";
-import { pingDB } from "./config/db.js";
+import { connectDB, pingDB } from "./config/db.js";
 import { env } from "./config/env.js";
 import {
   errorHandler,
   notFoundHandler,
 } from "./middleware/error.middleware.js";
 import { apiRateLimiter } from "./middleware/rateLimit.middleware.js";
+import { ApiError } from "./utils/ApiError.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
 import { eventRoutes } from "./modules/events/event.routes.js";
 import { participantRoutes } from "./modules/participants/participant.routes.js";
@@ -19,7 +24,33 @@ import { sendResponse } from "./utils/ApiResponse.js";
 
 export function createApp() {
   const app = express();
-  const auth = createAuth();
+  let betterAuthHandler: ReturnType<typeof toNodeHandler> | null = null;
+
+  const handleBetterAuth = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ) => {
+    try {
+      await connectDB();
+    } catch (error) {
+      console.error(
+        "[Better Auth] Database connection failed:",
+        error instanceof Error ? error.name : "UnknownError"
+      );
+      next(new ApiError(503, "Authentication service is temporarily unavailable"));
+      return;
+    }
+
+    try {
+      if (!betterAuthHandler) {
+        betterAuthHandler = toNodeHandler(createAuth());
+      }
+      await betterAuthHandler(req, res);
+    } catch (error) {
+      next(error);
+    }
+  };
 
   app.set("trust proxy", 1);
 
@@ -47,8 +78,8 @@ export function createApp() {
 
   // Rate limit API routes and let Better Auth handle its own request bodies.
   app.use("/api", apiRateLimiter);
-  app.all("/api/better-auth", toNodeHandler(auth));
-  app.all("/api/better-auth/*splat", toNodeHandler(auth));
+  app.all("/api/better-auth", handleBetterAuth);
+  app.all("/api/better-auth/*splat", handleBetterAuth);
 
   app.use(express.json({ limit: "100kb" }));
   app.use(express.urlencoded({ extended: true, limit: "100kb" }));
@@ -64,6 +95,15 @@ export function createApp() {
   });
 
   app.get("/api/health", async (_req: Request, res: Response) => {
+    try {
+      await connectDB();
+    } catch (error) {
+      console.error(
+        "[Health Check] MongoDB connection failed:",
+        error instanceof Error ? error.name : "UnknownError"
+      );
+    }
+
     const dbConnected = await pingDB();
     const statusCode = dbConnected ? 200 : 503;
 
@@ -80,6 +120,19 @@ export function createApp() {
         timestamp: new Date().toISOString(),
       },
     });
+  });
+
+  app.use("/api", async (_req, _res, next) => {
+    try {
+      await connectDB();
+      next();
+    } catch (error) {
+      console.error(
+        "[Database] Connection failed for API request:",
+        error instanceof Error ? error.name : "UnknownError"
+      );
+      next(new ApiError(503, "Database is temporarily unavailable"));
+    }
   });
 
   // Feature routes
