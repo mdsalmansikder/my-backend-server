@@ -1,4 +1,4 @@
-import { getUsersCollection } from "../../config/db.js";
+import { getEventsCollection, getParticipantsCollection, getUsersCollection } from "../../config/db.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { parseObjectId } from "../../utils/objectId.js";
 import type { UpdateProfileInput } from "./user.validation.js";
@@ -24,7 +24,15 @@ export async function getMyProfile(userId: string) {
     throw new ApiError(404, "User profile not found");
   }
 
-  return user;
+  const [createdEventsCount, joinedEventsCount] = await Promise.all([
+    getEventsCollection().countDocuments({ organizerId: objectId }),
+    getParticipantsCollection().countDocuments({ userId: objectId }),
+  ]);
+
+  return {
+    ...user,
+    stats: { joinedEventsCount, createdEventsCount },
+  };
 }
 
 export async function updateMyProfile(

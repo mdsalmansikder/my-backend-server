@@ -19,6 +19,7 @@ import { ApiError } from "./utils/ApiError.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
 import { eventRoutes } from "./modules/events/event.routes.js";
 import { participantRoutes } from "./modules/participants/participant.routes.js";
+import { statsRoutes } from "./modules/stats/stats.routes.js";
 import { userRoutes } from "./modules/users/user.routes.js";
 import { sendResponse } from "./utils/ApiResponse.js";
 
@@ -140,6 +141,7 @@ export function createApp() {
   app.use("/api/events", eventRoutes);
   app.use("/api/users", userRoutes);
   app.use("/api/participants", participantRoutes);
+  app.use("/api/stats", statsRoutes);
 
   // Error handling
   app.use(notFoundHandler);

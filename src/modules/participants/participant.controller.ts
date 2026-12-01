@@ -11,6 +11,14 @@ export const joinEvent = catchAsync(async (req: Request, res: Response) => {
   sendResponse(res, 201, "Successfully joined the event", participant);
 });
 
+export const leaveEvent = catchAsync(async (req: Request, res: Response) => {
+  const result = await participantService.leaveEvent(
+    String(req.params.id),
+    req.user!
+  );
+  sendResponse(res, 200, "You have left the event", result);
+});
+
 export const getEventParticipants = catchAsync(
   async (req: Request, res: Response) => {
     const participants = await participantService.getParticipantsByEventId(

@@ -1,4 +1,4 @@
-import { ObjectId } from "mongodb";
+import { ObjectId, type ClientSession } from "mongodb";
 import {
   getClient,
   getEventsCollection,
@@ -81,6 +81,119 @@ export async function joinEvent(
   }
 
   return participantDoc;
+}
+
+/**
+ * Remove the authenticated user's registration for an event and keep
+ * `participantsCount` in sync (never below zero).
+ */
+export async function leaveEvent(
+  eventId: string,
+  authUser: AuthenticatedUser
+): Promise<{ eventId: string; participantsCount: number }> {
+  const eventObjectId = parseObjectId(eventId, "event ID");
+  const userObjectId = parseObjectId(authUser.userId, "user ID");
+  const eventsCol = getEventsCollection();
+  const participantsCol = getParticipantsCollection();
+
+  const event = await eventsCol.findOne({ _id: eventObjectId });
+  if (!event) {
+    throw new ApiError(404, "Event not found");
+  }
+
+  if (event.eventDate.getTime() <= Date.now()) {
+    throw new ApiError(400, "Cannot leave an event that has already passed");
+  }
+
+  const existing = await participantsCol.findOne({
+    eventId: eventObjectId,
+    userId: userObjectId,
+  });
+  if (!existing) {
+    throw new ApiError(404, "You have not joined this event");
+  }
+
+  const session = getClient().startSession();
+  try {
+    await session.withTransaction(async () => {
+      const deleted = await participantsCol.deleteOne(
+        { _id: existing._id },
+        { session }
+      );
+      if (deleted.deletedCount === 0) {
+        throw new ApiError(404, "You have not joined this event");
+      }
+      await decrementParticipantCount(eventsCol, eventObjectId, session);
+    });
+  } catch (err) {
+    if (isTransactionUnsupportedError(err)) {
+      await leaveWithoutTransaction(
+        eventObjectId,
+        existing,
+        eventsCol,
+        participantsCol
+      );
+    } else {
+      throw err;
+    }
+  } finally {
+    await session.endSession();
+  }
+
+  const updated = await eventsCol.findOne(
+    { _id: eventObjectId },
+    { projection: { participantsCount: 1 } }
+  );
+
+  return {
+    eventId: eventObjectId.toHexString(),
+    participantsCount: updated?.participantsCount ?? 0,
+  };
+}
+
+/**
+ * Decrement the event counter only while it is positive so a stale or
+ * partially-written document can never drive the count below zero.
+ */
+async function decrementParticipantCount(
+  eventsCol: ReturnType<typeof getEventsCollection>,
+  eventObjectId: ObjectId,
+  session?: ClientSession
+): Promise<void> {
+  await eventsCol.updateOne(
+    { _id: eventObjectId, participantsCount: { $gt: 0 } },
+    { $inc: { participantsCount: -1 }, $set: { updatedAt: new Date() } },
+    session ? { session } : undefined
+  );
+}
+
+/**
+ * Standalone (non-transactional) leave. If the counter update fails the
+ * original participant document is restored so the event stays consistent.
+ */
+async function leaveWithoutTransaction(
+  eventObjectId: ObjectId,
+  participant: ParticipantDocument,
+  eventsCol: ReturnType<typeof getEventsCollection>,
+  participantsCol: ReturnType<typeof getParticipantsCollection>
+): Promise<void> {
+  const deleted = await participantsCol.deleteOne({ _id: participant._id });
+  if (deleted.deletedCount === 0) {
+    throw new ApiError(404, "You have not joined this event");
+  }
+
+  try {
+    await decrementParticipantCount(eventsCol, eventObjectId);
+  } catch (err) {
+    try {
+      await participantsCol.insertOne(participant);
+    } catch (insertErr) {
+      if (!isMongoDuplicateKeyError(insertErr)) {
+        throw insertErr;
+      }
+    }
+    throw err;
+  }
 }
 
 async function joinWithoutTransaction(
@@ -167,8 +280,11 @@ export async function getMyJoinedEvents(userId: string) {
             location: "$event.location",
             eventDate: "$event.eventDate",
             organizerId: "$event.organizerId",
+            organizerEmail: "$event.organizerEmail",
             organizerName: "$event.organizerName",
             participantsCount: "$event.participantsCount",
+            createdAt: "$event.createdAt",
+            updatedAt: "$event.updatedAt",
           },
         },
       },

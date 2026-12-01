@@ -5,6 +5,7 @@ import { validate } from "../../middleware/validate.middleware.js";
 import {
   getEventParticipants,
   joinEvent,
+  leaveEvent,
 } from "../participants/participant.controller.js";
 import {
   createEvent,
@@ -70,6 +71,14 @@ router.post(
   writeRateLimiter,
   validate({ params: eventIdParamSchema }),
   joinEvent
+);
+
+router.delete(
+  "/:id/leave",
+  requireAuth,
+  writeRateLimiter,
+  validate({ params: eventIdParamSchema }),
+  leaveEvent
 );
 
 export const eventRoutes = router;

@@ -98,6 +98,9 @@ export async function getEventById(eventId: string) {
 
   return {
     ...event,
+    // Flat field consumed by the event details page; `organizer` below keeps
+    // the existing richer shape for backwards compatibility.
+    organizerPhoto: organizer?.photoURL ?? "",
     organizer: organizer ?? {
       _id: event.organizerId,
       name: event.organizerName,

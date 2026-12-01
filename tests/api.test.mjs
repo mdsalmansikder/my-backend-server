@@ -176,6 +176,7 @@ describe("Kindora Backend API Integration Tests", () => {
     assert.equal(detailRes.status, 200);
     assert.equal(detailRes.json.data._id, createdEventId);
     assert.ok(detailRes.json.data.organizer);
+    assert.equal(typeof detailRes.json.data.organizerPhoto, "string");
 
     const badIdRes = await api("/api/events/not-an-object-id");
     assert.equal(badIdRes.status, 400);
@@ -235,11 +236,75 @@ describe("Kindora Backend API Integration Tests", () => {
     );
   });
 
+  it("Leaving an event removes the registration and keeps counts in sync", async () => {
+    const leaveForbidden = await api(`/api/events/${createdEventId}/leave`, {
+      method: "DELETE",
+    });
+    assert.equal(leaveForbidden.status, 401);
+
+    const leaveRes = await api(`/api/events/${createdEventId}/leave`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${participantToken}` },
+    });
+    assert.equal(leaveRes.status, 200);
+    assert.equal(leaveRes.json.success, true);
+    assert.equal(leaveRes.json.data.eventId, createdEventId);
+    assert.equal(leaveRes.json.data.participantsCount, 0);
+
+    const repeatLeave = await api(`/api/events/${createdEventId}/leave`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${participantToken}` },
+    });
+    assert.equal(repeatLeave.status, 404);
+
+    const participantsRes = await api(
+      `/api/events/${createdEventId}/participants`
+    );
+    assert.equal(participantsRes.status, 200);
+    assert.equal(participantsRes.json.data.length, 0);
+
+    const detailRes = await api(`/api/events/${createdEventId}`);
+    assert.equal(detailRes.json.data.participantsCount, 0);
+
+    // Re-join so downstream tests still see a registered participant.
+    const rejoinRes = await api(`/api/events/${createdEventId}/join`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${participantToken}` },
+    });
+    assert.equal(rejoinRes.status, 201);
+  });
+
+  it("GET /api/stats returns real platform-wide counters", async () => {
+    const { status, json } = await api("/api/stats");
+    assert.equal(status, 200);
+    assert.equal(json.success, true);
+
+    const stats = json.data;
+    for (const key of [
+      "totalEvents",
+      "upcomingEvents",
+      "completedActivities",
+      "activeVolunteers",
+      "communitiesReached",
+    ]) {
+      assert.equal(typeof stats[key], "number", `${key} must be a number`);
+      assert.ok(stats[key] >= 0, `${key} must not be negative`);
+    }
+    assert.ok(stats.totalEvents >= 1);
+    assert.ok(stats.upcomingEvents >= 1);
+    assert.ok(
+      stats.upcomingEvents + stats.completedActivities === stats.totalEvents
+    );
+    assert.ok(stats.activeVolunteers >= 1);
+  });
+
   it("User profile GET and PATCH update only own profile", async () => {
     const meRes = await api("/api/users/me", {
       headers: { Authorization: `Bearer ${participantToken}` },
     });
     assert.equal(meRes.status, 200);
+    assert.equal(typeof meRes.json.data.stats.joinedEventsCount, "number");
+    assert.equal(typeof meRes.json.data.stats.createdEventsCount, "number");
 
     const patchRes = await api("/api/users/me", {
       method: "PATCH",

@@ -88,9 +88,13 @@ npm start
 
 ### Deploy to Vercel
 
-The root `index.js` exports the Kindora Express app for Vercel. Vercel uses the
-`npm run build` command in `vercel.json` to generate `dist/`; the TypeScript
-server at `src/server.ts` remains the local/standalone `npm start` entry point.
+`api/index.js` is the Vercel serverless entry point: it exports the Kindora
+Express app, and `vercel.json` rewrites every path (`/(.*)` → `/api`) to that
+function so Express keeps full control of routing (including `/api/*`).
+Vercel uses the `npm run build` command in `vercel.json` to generate `dist/`,
+which `api/index.js` imports; the TypeScript server at `src/server.ts` remains
+the local/standalone `npm start` entry point. The root `index.js` is a
+convenience re-export of the same app and is **not** used by Vercel.
 Keep Vercel's Root Directory at the repository root and leave Output Directory
 unset so Vercel deploys the Express function rather than static files.
 
@@ -153,12 +157,16 @@ The JWT plugin's token endpoint is separate from the backend API JWT exchange; p
 
 ### Participants
 - `POST /api/events/:id/join` *(Auth)* — Join an upcoming event (prevents duplicates, updates `participantsCount` atomically).
+- `DELETE /api/events/:id/leave` *(Auth)* — Leave an upcoming event (removes the registration, decrements `participantsCount` without going below zero, `404` if not joined).
 - `GET /api/events/:id/participants` — List participants of an event.
 - `GET /api/participants/my-events` *(Auth)* — List events joined by the authenticated user, sorted by `eventDate` ascending.
 
 ### Users
-- `GET /api/users/me` *(Auth)* — Get authenticated user's profile.
+- `GET /api/users/me` *(Auth)* — Get authenticated user's profile, including `stats` (`joinedEventsCount`, `createdEventsCount`).
 - `PATCH /api/users/me` *(Auth)* — Update authenticated user's `name` and/or `photoURL`.
+
+### Stats
+- `GET /api/stats` — Public platform-wide counters (`totalEvents`, `upcomingEvents`, `completedActivities`, `activeVolunteers`, `communitiesReached`).
 
 ## Response Format
 
