@@ -1,17 +1,52 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, describe, it } from "node:test";
-import { closeDB, connectDB } from "../dist/config/db.js";
-import { env } from "../dist/config/env.js";
-import { createApp } from "../dist/app.js";
+import "./test-env.mjs";
+
+const configuredDatabaseName = process.env.DB_NAME;
+const testMongoUri = process.env.TEST_MONGODB_URI;
+const testDatabaseName = process.env.TEST_DB_NAME;
+const isolatedDatabaseConfigured =
+  Boolean(testMongoUri) &&
+  Boolean(testDatabaseName) &&
+  /test/i.test(testDatabaseName ?? "") &&
+  testDatabaseName?.toLowerCase() !== configuredDatabaseName?.toLowerCase();
+
+let closeDB;
+let connectDB;
+let getEventsCollection;
+let getParticipantsCollection;
+let getUsersCollection;
+let env;
+let createApp;
+
+if (isolatedDatabaseConfigured) {
+  process.env.MONGODB_URI = testMongoUri;
+  process.env.DB_NAME = testDatabaseName;
+  process.env.NODE_ENV = "test";
+
+  ({ closeDB, connectDB, getEventsCollection, getParticipantsCollection, getUsersCollection } =
+    await import("../dist/config/db.js"));
+  ({ env } = await import("../dist/config/env.js"));
+  ({ createApp } = await import("../dist/app.js"));
+} else {
+  it(
+    "requires TEST_MONGODB_URI and a distinct TEST_DB_NAME containing 'test' before database integration tests can run",
+    { skip: "No isolated MongoDB test database was configured; no database was accessed." },
+    () => {}
+  );
+}
 
 let server;
 let baseUrl;
 let organizerToken;
 let participantToken;
 let createdEventId;
+let testAuthUserIds = [];
+let databaseConnected = false;
 
 function signExchangePayload(authUserId, email, name) {
+  testAuthUserIds.push(authUserId);
   const timestamp = Math.floor(Date.now() / 1000);
   const payload = `${authUserId}:${email.toLowerCase()}:${timestamp}`;
   const signature = crypto
@@ -43,26 +78,41 @@ async function api(path, options = {}) {
   return { status: res.status, json };
 }
 
-before(async () => {
-  await connectDB();
-  const app = createApp();
-  await new Promise((resolve) => {
-    server = app.listen(0, () => {
-      const addr = server.address();
-      baseUrl = `http://127.0.0.1:${addr.port}`;
-      resolve();
+if (isolatedDatabaseConfigured) {
+  before(async () => {
+    await connectDB();
+    databaseConnected = true;
+    const app = createApp();
+    await new Promise((resolve) => {
+      server = app.listen(0, () => {
+        const addr = server.address();
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
     });
   });
-});
 
-after(async () => {
-  if (server) {
-    await new Promise((resolve) => server.close(resolve));
-  }
-  await closeDB();
-});
+  after(async () => {
+    if (databaseConnected) {
+      if (createdEventId) {
+        const { ObjectId } = await import("mongodb");
+        const eventId = new ObjectId(createdEventId);
+        await getParticipantsCollection().deleteMany({ eventId });
+        await getEventsCollection().deleteOne({ _id: eventId });
+      }
+      if (testAuthUserIds.length > 0) {
+        await getUsersCollection().deleteMany({
+          authUserId: { $in: testAuthUserIds },
+        });
+      }
+    }
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    await closeDB();
+  });
 
-describe("Kindora Backend API Integration Tests", () => {
+  describe("Kindora Backend API Integration Tests", () => {
   it("GET /api/health returns 200 and connected database", async () => {
     const { status, json } = await api("/api/health");
     assert.equal(status, 200);
@@ -341,3 +391,4 @@ describe("Kindora Backend API Integration Tests", () => {
     );
   });
 });
+}

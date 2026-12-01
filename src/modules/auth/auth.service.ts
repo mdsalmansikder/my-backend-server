@@ -52,18 +52,40 @@ async function verifyBetterAuthSession(
         signal: AbortSignal.timeout(5000),
       }
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new ApiError(504, "Timed out while verifying Better Auth session");
+    }
     throw new ApiError(
       502,
       "Unable to reach Better Auth service to verify session"
     );
   }
 
-  if (!response.ok) {
+  if (response.status === 401) {
     return null;
   }
 
-  const data = (await response.json()) as BetterAuthSessionResponse | null;
+  if (!response.ok) {
+    if (response.status === 429) {
+      throw new ApiError(
+        503,
+        "Better Auth service is temporarily rate limited"
+      );
+    }
+    throw new ApiError(502, "Better Auth service failed to verify session");
+  }
+
+  let data: BetterAuthSessionResponse | null;
+  try {
+    data = (await response.json()) as BetterAuthSessionResponse | null;
+  } catch {
+    throw new ApiError(
+      502,
+      "Better Auth service returned an invalid session response"
+    );
+  }
+
   if (!data?.user?.id || !data.user.email) {
     return null;
   }
@@ -156,18 +178,28 @@ export async function exchangeSessionForJWT(params: {
   const users = getUsersCollection();
   const now = new Date();
 
-  const existing = await users.findOne({ authUserId: identity.authUserId });
+  let existing = await users.findOne({ authUserId: identity.authUserId });
+  if (!existing) {
+    existing = await users.findOne({ email: identity.email });
+  }
+
   let userId: ObjectId;
   let userName = identity.name;
   let userPhoto = identity.photoURL;
 
   if (existing) {
     userId = existing._id;
-    userName = existing.name;
-    userPhoto = existing.photoURL;
+    userName = existing.name || identity.name;
+    userPhoto = existing.photoURL || identity.photoURL;
     await users.updateOne(
       { _id: existing._id },
-      { $set: { email: identity.email, updatedAt: now } }
+      {
+        $set: {
+          authUserId: identity.authUserId,
+          email: identity.email,
+          updatedAt: now,
+        },
+      }
     );
   } else {
     userId = new ObjectId();

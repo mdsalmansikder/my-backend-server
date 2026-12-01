@@ -35,8 +35,8 @@ async function initializeDB(): Promise<Db> {
       strict: true,
       deprecationErrors: true,
     },
-    maxPoolSize: 20,
-    minPoolSize: 2,
+    maxPoolSize: 10,
+    minPoolSize: 0,
     serverSelectionTimeoutMS: 10000,
     socketTimeoutMS: 45000,
   });
@@ -51,6 +51,10 @@ async function initializeDB(): Promise<Db> {
     db = connectedDB;
     return connectedDB;
   } catch (error) {
+    console.error(
+      "[MongoDB] Connection initialization failed:",
+      error instanceof Error ? `${error.name}: ${error.message}` : "UnknownError"
+    );
     await connectingClient.close().catch((closeError: unknown) => {
       console.error(
         "[MongoDB] Failed to close an unsuccessful connection:",

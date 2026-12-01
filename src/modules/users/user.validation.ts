@@ -11,10 +11,12 @@ export const updateProfileSchema = z
     photoURL: z
       .string()
       .trim()
-      .url("photoURL must be a valid URL")
       .refine(
-        (url) => url.startsWith("http://") || url.startsWith("https://"),
-        "photoURL must use http or https protocol"
+        (url) =>
+          url === "" ||
+          ((url.startsWith("http://") || url.startsWith("https://")) &&
+            z.string().url().safeParse(url).success),
+        "photoURL must be empty or a valid http/https URL"
       )
       .optional(),
   })

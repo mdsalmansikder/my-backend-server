@@ -82,9 +82,17 @@ npm run dev
 # Type-check & build
 npm run build
 
+# Tests (the API integration suite requires an isolated MongoDB test database)
+npm test
+
 # Production start
 npm start
 ```
+
+The API integration suite uses `TEST_MONGODB_URI` and `TEST_DB_NAME`; the
+database name must be distinct from `DB_NAME` and contain `test`. It skips
+without those isolated-test settings rather than writing to the configured
+application database. Integration-created records are cleaned up afterward.
 
 ### Deploy to Vercel
 
@@ -102,17 +110,20 @@ unset so Vercel deploys the Express function rather than static files.
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `PORT` | Yes | HTTP port (default `5000`) |
-| `NODE_ENV` | Yes | `development`, `production`, or `test` |
+| `PORT` | No | HTTP port (default `5000`) |
+| `NODE_ENV` | No | `development`, `production`, or `test` (set to `production` when deployed) |
 | `MONGODB_URI` | Yes | MongoDB Atlas or local connection string |
-| `DB_NAME` | Yes | Database name (e.g. `kindora_db`) |
+| `DB_NAME` | No | Database name (default `kindora_db`) |
 | `BETTER_AUTH_URL` | Yes | Backend origin serving Better Auth (for example, `http://localhost:5000`) |
 | `BETTER_AUTH_SECRET` | Yes | Shared secret (min 16 chars) for BFF token exchange |
 | `JWT_SECRET` | Yes | Secret key (min 16 chars) used to sign/verify backend JWTs |
-| `JWT_ISSUER` | Yes | Expected `iss` claim (e.g. `kindora-api`) |
-| `JWT_AUDIENCE` | Yes | Expected `aud` claim (e.g. `kindora-client`) |
+| `JWT_ISSUER` | No | Expected `iss` claim (default `kindora-api`) |
+| `JWT_AUDIENCE` | No | Expected `aud` claim (default `kindora-client`) |
 | `JWT_EXPIRES_IN` | No | Token lifetime (default `7d`) |
 | `CLIENT_URL` | Yes | Comma-separated frontend origins allowed by CORS and Better Auth |
+
+`BETTER_AUTH_URL` must be the backend's `http(s)` origin without a path, and
+each `CLIENT_URL` entry must be an exact `http(s)` origin (no wildcard or path).
 
 ## Authentication Flow (Better Auth -> Backend JWT)
 

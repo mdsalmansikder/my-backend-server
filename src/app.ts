@@ -101,7 +101,7 @@ export function createApp() {
     } catch (error) {
       console.error(
         "[Health Check] MongoDB connection failed:",
-        error instanceof Error ? error.name : "UnknownError"
+        error instanceof Error ? `${error.name}: ${error.message}` : "UnknownError"
       );
     }
 
@@ -130,7 +130,7 @@ export function createApp() {
     } catch (error) {
       console.error(
         "[Database] Connection failed for API request:",
-        error instanceof Error ? error.name : "UnknownError"
+        error instanceof Error ? `${error.name}: ${error.message}` : "UnknownError"
       );
       next(new ApiError(503, "Database is temporarily unavailable"));
     }
