@@ -1,9 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
-  "framework": null,
-  "installCommand": "npm ci --include=dev && npm run build",
-  "buildCommand": null,
+  "framework": "express",
+  "installCommand": "npm ci --include=dev",
+  "buildCommand": "npm run build",
   "functions": {
     "api/index.js": {
       "includeFiles": "dist/**"
