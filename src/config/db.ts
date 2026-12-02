@@ -1,4 +1,11 @@
-import { Collection, Db, MongoClient, ServerApiVersion } from "mongodb";
+import {
+  Collection,
+  Db,
+  MongoClient,
+  MongoNetworkError,
+  MongoServerSelectionError,
+  ServerApiVersion,
+} from "mongodb";
 import { env } from "./env.js";
 import type {
   EventDocument,
@@ -122,6 +129,13 @@ export async function pingDB(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function isTransientMongoError(error: unknown): boolean {
+  return (
+    error instanceof MongoNetworkError ||
+    error instanceof MongoServerSelectionError
+  );
 }
 
 export async function closeDB(): Promise<void> {

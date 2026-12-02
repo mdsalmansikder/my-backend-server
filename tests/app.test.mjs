@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { MongoNetworkError, MongoServerSelectionError } from "mongodb";
 import "./test-env.mjs";
 
 process.env.CLIENT_URL = "http://allowed.example";
 const { createApp } = await import("../dist/app.js");
+const { errorHandler } = await import("../dist/middleware/error.middleware.js");
 
 let server;
 let baseUrl;
@@ -40,5 +42,47 @@ describe("HTTP application startup and CORS", () => {
       headers: { Origin: "http://blocked.example" },
     });
     assert.equal(denied.status, 403);
+  });
+
+  it("returns 503 only for transient MongoDB connectivity failures", () => {
+    for (const error of [
+      new MongoNetworkError("network unavailable"),
+      new MongoServerSelectionError("no server available", {
+        error: new Error("no server available"),
+      }),
+    ]) {
+      let statusCode;
+      let body;
+      const response = {
+        status(code) {
+          statusCode = code;
+          return this;
+        },
+        json(value) {
+          body = value;
+          return this;
+        },
+      };
+
+      errorHandler(error, {}, response, () => {});
+
+      assert.equal(statusCode, 503);
+      assert.equal(body.message, "Database is temporarily unavailable");
+    }
+
+    let statusCode;
+    const response = {
+      status(code) {
+        statusCode = code;
+        return this;
+      },
+      json() {
+        return this;
+      },
+    };
+
+    errorHandler(new Error("invalid database configuration"), {}, response, () => {});
+
+    assert.equal(statusCode, 500);
   });
 });

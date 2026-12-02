@@ -97,8 +97,8 @@ application database. Integration-created records are cleaned up afterward.
 ### Deploy to Vercel
 
 `api/index.js` is the Vercel serverless entry point: it exports the Kindora
-Express app, and `vercel.json` rewrites every path (`/(.*)` → `/api`) to that
-function so Express keeps full control of routing (including `/api/*`).
+Express app, and `vercel.json` rewrites every path (`/(.*)` → `/api/index.js`)
+to that function so Express keeps full control of routing (including `/api/*`).
 Vercel uses the `npm run build` command in `vercel.json` to generate `dist/`,
 which `api/index.js` imports; the TypeScript server at `src/server.ts` remains
 the local/standalone `npm start` entry point. The root `index.js` is a
@@ -201,11 +201,29 @@ Error:
 }
 ```
 
-## Deployment (Render + MongoDB Atlas)
+## Vercel and MongoDB Atlas deployment
 
-1. Create a MongoDB Atlas cluster and copy the connection string into `MONGODB_URI`.
-2. Create a new **Web Service** on Render connected to this repository.
-3. Set **Build Command** to `npm install && npm run build`.
-4. Set **Start Command** to `npm start`.
-5. Configure all environment variables from `.env.example` in the Render dashboard (`NODE_ENV=production`, `CLIENT_URL=https://your-frontend-domain.com`, strong `JWT_SECRET` and `BETTER_AUTH_SECRET`).
-6. Set Render's **Health Check Path** to `/api/health`.
+Deploy the backend repository with Vercel's **Root Directory** set to the
+repository root (the directory containing `vercel.json`), the build command
+`npm run build`, and no static output directory. The checked-in `vercel.json`
+routes requests to the Express function in `api/index.js`.
+
+Configure these backend environment variables in Vercel for every environment
+that should serve the API:
+
+- `MONGODB_URI`: the existing Atlas connection string; keep it private.
+- `DB_NAME`: the existing database name (do not change it during deployment).
+- `BETTER_AUTH_URL`: the backend's public origin, without a path.
+- `BETTER_AUTH_SECRET` and `JWT_SECRET`: strong secrets, with `BETTER_AUTH_SECRET`
+  matching the frontend's value.
+- `CLIENT_URL`: the exact frontend origin(s), comma-separated.
+- Do not set `NODE_ENV=development` in Vercel. If omitted, Vercel deployments
+  use production-safe error handling.
+
+If `/api/health` reports a disconnected database, inspect the Vercel function
+logs for the MongoDB driver error and confirm the URI credentials, cluster
+availability, database user's permissions, and Atlas Network Access rules allow
+connections from the deployed function. Do not expose the URI in logs or client
+environment variables. `GET /api/health` should return 200 before testing
+protected event creation; a connectivity outage returns 503, while a database
+initialization/configuration failure returns 500.

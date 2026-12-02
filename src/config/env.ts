@@ -17,7 +17,9 @@ function isHttpOrigin(value: string): boolean {
 
 const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(5000),
-  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+  NODE_ENV: z
+    .enum(["development", "production", "test"])
+    .default(process.env.VERCEL ? "production" : "development"),
   MONGODB_URI: z.string().trim().min(1, "MONGODB_URI is required"),
   DB_NAME: z.string().trim().min(1, "DB_NAME is required").default("kindora_db"),
   BETTER_AUTH_URL: z

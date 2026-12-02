@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { errors as JoseErrors } from "jose";
+import { isTransientMongoError } from "../config/db.js";
 import { ZodError } from "zod";
 import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -51,6 +52,9 @@ export function errorHandler(
   } else if (isMongoDuplicateKeyError(err)) {
     statusCode = 409;
     message = "Resource already exists";
+  } else if (isTransientMongoError(err)) {
+    statusCode = 503;
+    message = "Database is temporarily unavailable";
   } else if (isJsonSyntaxError(err)) {
     statusCode = 400;
     message = "Malformed JSON request body";

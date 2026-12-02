@@ -8,7 +8,7 @@ import { toNodeHandler } from "better-auth/node";
 import helmet from "helmet";
 import morgan from "morgan";
 import { createAuth } from "./config/auth.js";
-import { connectDB, pingDB } from "./config/db.js";
+import { connectDB, isTransientMongoError, pingDB } from "./config/db.js";
 import { env } from "./config/env.js";
 import {
   errorHandler,
@@ -35,11 +35,19 @@ export function createApp() {
     try {
       await connectDB();
     } catch (error) {
+      const temporarilyUnavailable = isTransientMongoError(error);
       console.error(
         "[Better Auth] Database connection failed:",
         error instanceof Error ? error.name : "UnknownError"
       );
-      next(new ApiError(503, "Authentication service is temporarily unavailable"));
+      next(
+        new ApiError(
+          temporarilyUnavailable ? 503 : 500,
+          temporarilyUnavailable
+            ? "Authentication service is temporarily unavailable"
+            : "Authentication service could not initialize its database"
+        )
+      );
       return;
     }
 
@@ -96,9 +104,11 @@ export function createApp() {
   });
 
   app.get("/api/health", async (_req: Request, res: Response) => {
+    let connectionFailure: unknown;
     try {
       await connectDB();
     } catch (error) {
+      connectionFailure = error;
       console.error(
         "[Health Check] MongoDB connection failed:",
         error instanceof Error ? `${error.name}: ${error.message}` : "UnknownError"
@@ -106,15 +116,21 @@ export function createApp() {
     }
 
     const dbConnected = await pingDB();
-    const statusCode = dbConnected ? 200 : 503;
+    const statusCode = dbConnected
+      ? 200
+      : connectionFailure && !isTransientMongoError(connectionFailure)
+        ? 500
+        : 503;
 
     res.status(statusCode).json({
       success: dbConnected,
       message: dbConnected
         ? "Server is healthy"
-        : "Server is degraded: database unavailable",
+        : statusCode === 503
+          ? "Server is degraded: database unavailable"
+          : "Server configuration error: database initialization failed",
       data: {
-        status: dbConnected ? "ok" : "degraded",
+        status: dbConnected ? "ok" : statusCode === 503 ? "degraded" : "error",
         database: dbConnected ? "connected" : "disconnected",
         environment: env.NODE_ENV,
         uptimeSeconds: Math.floor(process.uptime()),
@@ -128,11 +144,19 @@ export function createApp() {
       await connectDB();
       next();
     } catch (error) {
+      const temporarilyUnavailable = isTransientMongoError(error);
       console.error(
         "[Database] Connection failed for API request:",
         error instanceof Error ? `${error.name}: ${error.message}` : "UnknownError"
       );
-      next(new ApiError(503, "Database is temporarily unavailable"));
+      next(
+        new ApiError(
+          temporarilyUnavailable ? 503 : 500,
+          temporarilyUnavailable
+            ? "Database is temporarily unavailable"
+            : "Database could not be initialized"
+        )
+      );
     }
   });
 
