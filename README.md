@@ -96,17 +96,17 @@ application database. Integration-created records are cleaned up afterward.
 
 ### Deploy to Vercel
 
-Vercel uses the **Express** framework preset and discovers the default Express
-app export in the root `index.js`. The build command runs `npm run build` so the
-imported `dist/app.js` and its dependencies are generated before the function is
-packaged. Express handles all request paths directly; no catch-all rewrite or
-static output directory is needed. `api/index.js` remains an app export but is
-not the entry point used by this preset. The TypeScript server at
-`src/server.ts` remains the local/standalone `npm start` entry point.
+Vercel uses the **Other** preset and packages `api/index.js` as the serverless
+entry point. `vercel.json` runs `npm ci --include=dev && npm run build` during
+installation, then disables the generic static build step. This compiles the
+TypeScript into `dist/` before the function is packaged; `dist/**` is explicitly
+included in that function. The catch-all rewrite targets `/api`, the route for
+`api/index.js`, so Express handles the original request paths. The TypeScript
+server at `src/server.ts` remains the local/standalone `npm start` entry point.
 
-Keep Vercel's **Root Directory** at the repository root. Do not configure an
-Output Directory such as `public` or `dist`; Vercel deploys this as an Express
-function, not as static files.
+Keep Vercel's **Root Directory** at the repository root, clear any dashboard
+Build Command override, and leave **Output Directory** unset. This is a
+serverless API deployment; do not set `public` or `dist` as static output.
 
 ## Environment Variables
 
@@ -206,10 +206,10 @@ Error:
 ## Vercel and MongoDB Atlas deployment
 
 Deploy the backend repository with Vercel's **Framework Preset** set to
-**Express**, **Root Directory** set to the repository root (the directory
-containing `vercel.json`), and the build command `npm run build`. Leave
-**Output Directory** empty. The root `index.js` exports the Express function;
-the Express framework preset routes requests to it.
+**Other** and **Root Directory** set to the repository root (the directory
+containing `vercel.json`). Clear dashboard Build Command and Output Directory
+overrides; the checked-in config performs the TypeScript build during install,
+then routes requests to the Express function in `api/index.js`.
 
 Configure these backend environment variables in Vercel for every environment
 that should serve the API:
